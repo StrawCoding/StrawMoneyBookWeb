@@ -361,6 +361,12 @@
   </div>
 </template>
 
+<script>
+// Document-level flag (outside setup): the entrance animation is armed at most once per page load,
+// so SPA remounts on popstate/back do not replay it.
+let revealArmedOnce = false
+</script>
+
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import appLogo from '@/assets/icon/icon.png'
@@ -685,8 +691,74 @@ const registerReveal = (el) => {
 
 let sectionObserver
 let navObserver
+let revealWatchdog
 let scrollHandler
 let anchorLinkHandlers = []
+
+// Reveal is progressive enhancement: content is visible by default. The hidden state
+// (.reveal-enabled) is armed only after the observer is constructed and every node is observed.
+// Any failure, a missing API, reduced motion, or a silent observer leaves content visible.
+const REVEAL_WATCHDOG_MS = 1500
+
+const prefersReducedMotion = () =>
+  typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+
+const stopRevealObserver = () => {
+  if (revealWatchdog) {
+    clearTimeout(revealWatchdog)
+    revealWatchdog = undefined
+  }
+  if (sectionObserver) {
+    sectionObserver.disconnect()
+    sectionObserver = undefined
+  }
+}
+
+const armRevealObserver = () => {
+  if (!('IntersectionObserver' in window) || prefersReducedMotion() || revealArmedOnce) return
+
+  let observer
+  let delivered = false
+  try {
+    observer = new IntersectionObserver(
+      (entries) => {
+        delivered = true
+        try {
+          for (const entry of entries) {
+            if (entry.isIntersecting) {
+              entry.target.classList.add('is-visible')
+              observer.unobserve(entry.target)
+            }
+          }
+          if (revealNodes.value.every((node) => node.classList.contains('is-visible'))) stopRevealObserver()
+        } catch {
+          hasRevealObserver.value = false
+          stopRevealObserver()
+        }
+      },
+      // threshold 0: any intersection counts, so tall sections and hero blocks taller than the
+      // viewport (e.g. 780x380) reveal as soon as they are on screen.
+      { threshold: 0 },
+    )
+    for (const node of revealNodes.value) observer.observe(node)
+  } catch {
+    observer?.disconnect?.()
+    return
+  }
+
+  sectionObserver = observer
+  revealArmedOnce = true
+  hasRevealObserver.value = true
+  // Safety net: a working observer always delivers an initial callback. If none arrives, drop the
+  // hidden state so content cannot stay invisible.
+  revealWatchdog = setTimeout(() => {
+    revealWatchdog = undefined
+    if (!delivered) {
+      hasRevealObserver.value = false
+      stopRevealObserver()
+    }
+  }, REVEAL_WATCHDOG_MS)
+}
 
 onMounted(() => {
   if (typeof window !== 'undefined') {
@@ -697,39 +769,28 @@ onMounted(() => {
     scrollHandler()
   }
 
+  armRevealObserver()
+
   if (typeof window !== 'undefined' && 'IntersectionObserver' in window) {
-    hasRevealObserver.value = true
-
-    sectionObserver = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          if (entry.isIntersecting) {
-            entry.target.classList.add('is-visible')
-            sectionObserver.unobserve(entry.target)
+    try {
+      navObserver = new IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) {
+            if (entry.isIntersecting) {
+              activeSection.value = entry.target.id
+            }
           }
-        }
-      },
-      { threshold: 0.16, rootMargin: '0px 0px -8% 0px' },
-    )
+        },
+        { threshold: 0.25, rootMargin: '-10% 0px -55% 0px' },
+      )
 
-    for (const node of revealNodes.value) {
-      sectionObserver.observe(node)
-    }
-
-    navObserver = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          if (entry.isIntersecting) {
-            activeSection.value = entry.target.id
-          }
-        }
-      },
-      { threshold: 0.25, rootMargin: '-10% 0px -55% 0px' },
-    )
-
-    for (const id of ['hero', 'features', 'shared-ledger', 'budget', 'flows', 'security', 'download']) {
-      const el = document.getElementById(id)
-      if (el) navObserver.observe(el)
+      for (const id of ['hero', 'features', 'shared-ledger', 'budget', 'flows', 'security', 'download']) {
+        const el = document.getElementById(id)
+        if (el) navObserver.observe(el)
+      }
+    } catch {
+      navObserver?.disconnect?.()
+      navObserver = undefined
     }
   }
 
@@ -752,7 +813,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
-  if (sectionObserver) sectionObserver.disconnect()
+  stopRevealObserver()
   if (navObserver) navObserver.disconnect()
   if (scrollHandler && typeof window !== 'undefined') {
     window.removeEventListener('scroll', scrollHandler)

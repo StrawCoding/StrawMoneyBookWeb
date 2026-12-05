@@ -9,3 +9,10 @@ const app = createApp(App)
 app.use(router)
 
 app.mount('#app')
+
+// Remove the static fallback only once the router has resolved the first route. If the initial
+// navigation fails, the fallback stays visible.
+router.isReady().then(
+  () => document.getElementById('static-fallback')?.remove(),
+  (error) => console.warn('[StrawMB] router not ready; keeping static fallback', error),
+)
