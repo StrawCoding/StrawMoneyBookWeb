@@ -1,7 +1,7 @@
 {
-  "version": "1.7.7",
+  "version": "1.7.8",
   "apiBase": "https://api.strawmb.com",
   "publicUrl": "https://www.strawmb.com/app/",
   "hashRouter": true,
-  "generatedAt": "2026-12-15T12:46:22.931Z"
+  "generatedAt": "2026-12-15T14:20:43.576Z"
 }
